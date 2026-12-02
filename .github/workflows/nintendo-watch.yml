@@ -1,0 +1,100 @@
+name: Nintendo Museum Jan 4 watcher
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      test: {description: "Send a test alert", type: boolean, default: false}
+permissions: {issues: write, contents: read}
+concurrency: {group: nintendo-watch, cancel-in-progress: false}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Stop after the visit date
+        id: gate
+        run: |
+          # Jan 4 2027 00:00 JST = Jan 3 15:00 UTC
+          if [ "$(date -u +%s)" -ge "$(date -u -d '2027-01-03 15:00' +%s)" ]; then echo "go=0" >> "$GITHUB_OUTPUT"; else echo "go=1" >> "$GITHUB_OUTPUT"; fi
+      - name: Restore last snapshot
+        if: steps.gate.outputs.go == '1'
+        uses: actions/cache/restore@v4
+        with: {path: snap, key: nm-snap-${{ github.run_id }}, restore-keys: nm-snap-}
+      - name: Browser cache
+        if: steps.gate.outputs.go == '1'
+        uses: actions/cache@v4
+        with: {path: ~/.cache/ms-playwright, key: pw-chromium-v1}
+      - name: Install browser
+        if: steps.gate.outputs.go == '1'
+        run: pip install -q playwright && python -m playwright install --with-deps chromium > /dev/null
+      - name: Check Jan 4
+        if: steps.gate.outputs.go == '1'
+        id: check
+        env: {TEST: "${{ inputs.test }}"}
+        run: |
+          cat > check.py <<'PY'
+          import json, os
+          from playwright.sync_api import sync_playwright
+          PAGE = "https://museum-tickets.nintendo.com/en/calendar"
+          DAY = "2027-01-04"
+          UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+          rec = None
+          for attempt in range(3):
+              try:
+                  with sync_playwright() as p:
+                      b = p.chromium.launch()
+                      pg = b.new_page(locale="en-US", user_agent=UA)
+                      pg.goto(PAGE, wait_until="networkidle", timeout=45000)
+                      data = pg.evaluate("""() => fetch('/en/api/calendar?target_year=2027&target_month=1',
+                          {credentials:'include', headers:{'Accept':'application/json'}}).then(r => r.json())""")
+                      b.close()
+                  rec = data["data"]["calendar"][DAY]
+                  break
+              except Exception as e:
+                  print("attempt", attempt, "failed:", e)
+          os.makedirs("snap", exist_ok=True)
+          prev = open("snap/state.txt").read().strip() if os.path.exists("snap/state.txt") else ""
+          test = os.environ.get("TEST") == "true"
+          out = open(os.environ["GITHUB_OUTPUT"], "a")
+          def put(k, v): out.write(f"{k}<<EOF_X\n{v}\nEOF_X\n")
+          if rec is None:
+              print("Could not read the calendar this run; trying again next run.")
+              put("alert", "1" if test else "0"); put("save", "0")
+              put("title", "TEST: Nintendo Museum watcher ran, but the calendar didn't load")
+              put("body", f"@jordan-shapiro Test alert. The calendar didn't load on this run: {PAGE}")
+              out.close(); raise SystemExit(0)
+          state = f"sale={rec.get('sale_status')} open={rec.get('open_status')} apply={rec.get('apply_type')} closure={rec.get('is_temporary_closure')}"
+          print("Jan 4:", state, "| previous:", prev or "(none)")
+          # Sold out (hyphen) = open day with sale_status 2. Anything else on an open day means it changed.
+          looks_open = rec.get("open_status") == 1 and rec.get("sale_status") not in (2, None)
+          changed = bool(prev) and state != prev
+          alert = test or (changed and state != "") or (not prev and looks_open)
+          if test:
+              title = "TEST: Nintendo Museum watcher is working"
+          elif looks_open:
+              title = "Nintendo Museum: Jan 4 tickets may be available. Buy now"
+          else:
+              title = "Nintendo Museum: Jan 4 status changed. Take a look"
+          body = (f"@jordan-shapiro {'Buy now' if looks_open else 'Check it'}: {PAGE}\n\n"
+                  "Open January, tap 4, and grab any time slot. Sign in with your Nintendo Account first.\n\n"
+                  f"Status now: {state}")
+          put("alert", "1" if alert else "0"); put("save", "1" if state != prev else "0")
+          put("title", title); put("body", body)
+          open("snap/state.txt", "w").write(state)
+          out.close()
+          PY
+          python check.py
+      - name: Save snapshot
+        if: steps.check.outputs.save == '1'
+        uses: actions/cache/save@v4
+        with: {path: snap, key: nm-snap-${{ github.run_id }}}
+      - name: Alert
+        if: steps.check.outputs.alert == '1'
+        uses: actions/github-script@v7
+        env:
+          TITLE: ${{ steps.check.outputs.title }}
+          BODY: ${{ steps.check.outputs.body }}
+        with:
+          script: |
+            await github.rest.issues.create({owner: context.repo.owner, repo: context.repo.repo, title: process.env.TITLE, body: process.env.BODY});
