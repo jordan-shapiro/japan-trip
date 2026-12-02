@@ -82,8 +82,7 @@ jobs:
           else:
               title = "Nintendo Museum: Jan 4 status changed. Take a look"
           body = (f"@jordan-shapiro {'Buy now' if looks_open else 'Check it'}: {PAGE}\n\n"
-                  "Open January, tap 4, and grab any time slot. Sign in with your Nintendo Account first.\n\n"
-                  f"Status now: {state}")
+                  "Sign in with your Nintendo Account, open January, tap 4, and grab any time slot.")
           put("alert", "1" if alert else "0"); put("save", "1" if state != prev else "0")
           put("title", title); put("body", body)
           open("snap/state.txt", "w").write(state)
