@@ -1,0 +1,114 @@
+# Watches Chion-in's New Year's Eve bell (Joya no Kane) application page for
+# cancellations. When the "full" notice disappears, a form appears, or the page
+# text changes in any way, it opens an issue mentioning @jordan-shapiro.
+# Stops on its own after applications close (Dec 24, 2026, 4:59 PM Japan time).
+name: Chion-in bell watcher
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Send a test alert"
+        type: boolean
+        default: false
+
+permissions:
+  issues: write
+  contents: read
+
+concurrency:
+  group: chion-in-watch
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Restore last snapshot
+        uses: actions/cache/restore@v4
+        with:
+          path: snap
+          key: chion-snap-${{ github.run_id }}
+          restore-keys: chion-snap-
+
+      - name: Fetch and compare
+        id: check
+        env:
+          TEST: ${{ inputs.test }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, html, os, re, sys, time, urllib.request
+          from datetime import datetime, timezone
+          URL = "https://www.chion-in.or.jp/special/joya/form.php"
+          FULL = "事前申込は定員に達しました"
+          out = open(os.environ["GITHUB_OUTPUT"], "a")
+          def put(k, v):
+              out.write(f"{k}<<__E__\n{v}\n__E__\n")
+          if datetime.now(timezone.utc) > datetime(2026, 12, 24, 8, 0, tzinfo=timezone.utc):
+              print("Application period is over; nothing to watch."); put("alert", "0"); put("save", "0"); sys.exit(0)
+          raw = None
+          for attempt in range(3):
+              try:
+                  req = urllib.request.Request(URL, headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15", "Accept-Language": "ja,en;q=0.8"})
+                  raw = urllib.request.urlopen(req, timeout=25).read().decode("utf-8", "replace"); break
+              except Exception as e:
+                  print("fetch failed:", e); time.sleep(5)
+          if raw is None:
+              put("alert", "0"); put("save", "0"); sys.exit(0)
+          body = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", raw)
+          fields = len(re.findall(r"(?i)<(input|select|textarea)\b", body))
+          forms = len(re.findall(r"(?i)<form\b", body))
+          text = html.unescape(re.sub(r"\s+", " ", re.sub(r"(?s)<[^>]+>", " ", body))).strip()
+          full = FULL in text
+          sig = hashlib.sha256(f"{text}|{forms}|{fields}".encode()).hexdigest()
+          os.makedirs("snap", exist_ok=True)
+          prev = open("snap/sig.txt").read().strip() if os.path.exists("snap/sig.txt") else None
+          prev_full = open("snap/full.txt").read().strip() == "1" if os.path.exists("snap/full.txt") else True
+          print(f"full_notice={full} forms={forms} fields={fields} sig={sig[:12]} prev={(prev or 'none')[:12]}")
+          alert, reason = False, ""
+          if os.environ.get("TEST") == "true":
+              alert, reason = True, "Test alert: the watcher is running and can reach you."
+          elif not full and prev_full:
+              alert, reason = True, "The 'full' notice is GONE. A cancellation may have reopened the form. Apply now."
+          elif prev is not None and sig != prev:
+              alert, reason = True, "The application page changed. Check it now."
+          elif prev is None and not full:
+              alert, reason = True, "First check: the page does not show the 'full' notice. Check it now."
+          open("snap/sig.txt", "w").write(sig)
+          open("snap/full.txt", "w").write("1" if full else "0")
+          put("save", "1" if (prev is None or sig != prev) else "0")
+          put("alert", "1" if alert else "0")
+          stamp = datetime.now(timezone.utc).strftime("%b %d %H:%M UTC")
+          put("title", ("TEST: " if os.environ.get("TEST") == "true" else "") + f"Chion-in bell page changed ({stamp})")
+          put("body", "\n".join([
+              "@jordan-shapiro " + reason, "",
+              f"**Open the form:** {URL}", "",
+              f"- Full notice shown: {'yes' if full else '**no**'}",
+              f"- Form fields on the page: {fields}", "",
+              "Ask for the latest group (after dinner). Adults and the 13-year-old pay ¥3,000 each; the 10-year-old (elementary school) is free.", "",
+              "Page text now:", "", "> " + text[:700],
+          ]))
+          PY
+
+      - name: Save snapshot
+        if: steps.check.outputs.save == '1'
+        uses: actions/cache/save@v4
+        with:
+          path: snap
+          key: chion-snap-${{ github.run_id }}
+
+      - name: Alert
+        if: steps.check.outputs.alert == '1'
+        uses: actions/github-script@v7
+        env:
+          TITLE: ${{ steps.check.outputs.title }}
+          BODY: ${{ steps.check.outputs.body }}
+        with:
+          script: |
+            await github.rest.issues.create({
+              owner: context.repo.owner, repo: context.repo.repo,
+              title: process.env.TITLE, body: process.env.BODY,
+            });
