@@ -20,7 +20,10 @@ jobs:
       - name: Restore last snapshot
         if: steps.gate.outputs.go == '1'
         uses: actions/cache/restore@v4
-        with: {path: snap, key: nm-snap-${{ github.run_id }}, restore-keys: nm-snap-}
+        with:
+          path: snap
+          key: nm-snap-${{ github.run_id }}
+          restore-keys: nm-snap-
       - name: Browser cache
         if: steps.gate.outputs.go == '1'
         uses: actions/cache@v4
@@ -31,7 +34,8 @@ jobs:
       - name: Check Jan 4
         if: steps.gate.outputs.go == '1'
         id: check
-        env: {TEST: "${{ inputs.test }}"}
+        env:
+          TEST: "${{ inputs.test }}"
         run: |
           cat > check.py <<'PY'
           import json, os
@@ -88,7 +92,9 @@ jobs:
       - name: Save snapshot
         if: steps.check.outputs.save == '1'
         uses: actions/cache/save@v4
-        with: {path: snap, key: nm-snap-${{ github.run_id }}}
+        with:
+          path: snap
+          key: nm-snap-${{ github.run_id }}
       - name: Alert
         if: steps.check.outputs.alert == '1'
         uses: actions/github-script@v7
