@@ -1,0 +1,58 @@
+name: Nintendo calendar probe
+on:
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - run: pip install -q playwright && python -m playwright install --with-deps chromium > /dev/null
+      - name: Probe
+        run: |
+          cat > probe.py <<'PY'
+          import json, re
+          from playwright.sync_api import sync_playwright
+          URL = "https://museum-tickets.nintendo.com/en/calendar"
+          log = []
+          def on_resp(r):
+              try:
+                  ct = r.headers.get("content-type", "")
+                  if r.request.resource_type in ("xhr", "fetch") or "json" in ct:
+                      body = ""
+                      try: body = r.text()[:2500]
+                      except Exception as e: body = f"<err {e}>"
+                      log.append({"url": r.url, "method": r.request.method, "status": r.status, "ct": ct,
+                                  "post": (r.request.post_data or "")[:500], "body": body})
+              except Exception: pass
+          with sync_playwright() as p:
+              b = p.chromium.launch()
+              pg = b.new_page(locale="en-US", user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+              pg.on("response", on_resp)
+              pg.goto(URL, wait_until="networkidle", timeout=60000)
+              pg.wait_for_timeout(4000)
+              print("FINAL_URL", pg.url)
+              print("TITLE", pg.title())
+              txt = pg.inner_text("body")
+              print("=== BODY TEXT ===\n" + txt[:4000])
+              html = pg.content()
+              print("=== CAL HTML ===")
+              i = html.find("calendar")
+              for m in re.finditer(r'icon_calendar_[a-z_]+\.svg', html):
+                  pass
+              # print the region around the day cells
+              idx = [m.start() for m in re.finditer(r'icon_calendar_(circle|hyphen|diamond)', html)]
+              print("ICON HITS", len(idx))
+              if idx:
+                  s = max(0, idx[0]-3000); print(html[s:s+9000])
+              else:
+                  print(html[:6000])
+              # buttons that might change month
+              for el in pg.query_selector_all("button, a"):
+                  t = (el.inner_text() or "").strip()
+                  if t and len(t) < 40: print("BTN", repr(t), el.get_attribute("aria-label"), el.get_attribute("href"))
+              print("=== NETWORK ===")
+              for e in log: print(json.dumps(e)[:3000])
+              b.close()
+          PY
+          python probe.py
