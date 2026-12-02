@@ -81,15 +81,16 @@ jobs:
           open("snap/full.txt", "w").write("1" if full else "0")
           put("save", "1" if (prev is None or sig != prev) else "0")
           put("alert", "1" if alert else "0")
-          stamp = datetime.now(timezone.utc).strftime("%b %d %H:%M UTC")
-          put("title", ("TEST: " if os.environ.get("TEST") == "true" else "") + f"Chion-in bell page changed ({stamp})")
+          if os.environ.get("TEST") == "true":
+              title = "TEST: Chion-in bell watcher is working"
+          elif not full:
+              title = "Chion-in bell: a spot may be open. Apply now"
+          else:
+              title = "Chion-in bell page changed. Take a look"
+          put("title", title)
           put("body", "\n".join([
-              "@jordan-shapiro " + reason, "",
-              f"**Open the form:** {URL}", "",
-              f"- Full notice shown: {'yes' if full else '**no**'}",
-              f"- Form fields on the page: {fields}", "",
-              "Ask for the latest group (after dinner). Adults and the 13-year-old pay ¥3,000 each; the 10-year-old (elementary school) is free.", "",
-              "Page text now:", "", "> " + text[:700],
+              "@jordan-shapiro " + ("Apply now: " if not full else "Check it: ") + URL, "",
+              "Pick the latest group. Adults and the 13-year-old pay ¥3,000 each; the 10-year-old is free.",
           ]))
           PY
 
