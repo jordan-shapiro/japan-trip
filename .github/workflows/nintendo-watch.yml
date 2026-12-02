@@ -49,9 +49,10 @@ jobs:
                   with sync_playwright() as p:
                       b = p.chromium.launch()
                       pg = b.new_page(locale="en-US", user_agent=UA)
-                      pg.goto(PAGE, wait_until="networkidle", timeout=45000)
-                      data = pg.evaluate("""() => fetch('/en/api/calendar?target_year=2027&target_month=1',
-                          {credentials:'include', headers:{'Accept':'application/json'}}).then(r => r.json())""")
+                      with pg.expect_response(lambda r: "api/calendar" in r.url and "target_year=2027" in r.url
+                                              and "target_month=1" in r.url and "target_month=1" == r.url.split("&")[-1], timeout=45000) as ri:
+                          pg.goto(PAGE, wait_until="domcontentloaded", timeout=45000)
+                      data = ri.value.json()
                       b.close()
                   rec = data["data"]["calendar"][DAY]
                   break
