@@ -5,54 +5,43 @@ permissions: {contents: read}
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 6
     steps:
-      - run: pip install -q playwright && python -m playwright install --with-deps chromium > /dev/null
       - name: Probe
         run: |
-          cat > probe.py <<'PY'
-          import json, re
-          from playwright.sync_api import sync_playwright
-          URL = "https://museum-tickets.nintendo.com/en/calendar"
-          log = []
-          def on_resp(r):
-              try:
-                  ct = r.headers.get("content-type", "")
-                  if r.request.resource_type in ("xhr", "fetch") or "json" in ct:
-                      body = ""
-                      try: body = r.text()[:2500]
-                      except Exception as e: body = f"<err {e}>"
-                      log.append({"url": r.url, "method": r.request.method, "status": r.status, "ct": ct,
-                                  "post": (r.request.post_data or "")[:500], "body": body})
-              except Exception: pass
-          with sync_playwright() as p:
-              b = p.chromium.launch()
-              pg = b.new_page(locale="en-US", user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36")
-              pg.on("response", on_resp)
-              pg.goto(URL, wait_until="networkidle", timeout=60000)
-              pg.wait_for_timeout(4000)
-              print("FINAL_URL", pg.url)
-              print("TITLE", pg.title())
-              txt = pg.inner_text("body")
-              print("=== BODY TEXT ===\n" + txt[:4000])
-              html = pg.content()
-              print("=== CAL HTML ===")
-              i = html.find("calendar")
-              for m in re.finditer(r'icon_calendar_[a-z_]+\.svg', html):
-                  pass
-              # print the region around the day cells
-              idx = [m.start() for m in re.finditer(r'icon_calendar_(circle|hyphen|diamond)', html)]
-              print("ICON HITS", len(idx))
-              if idx:
-                  s = max(0, idx[0]-3000); print(html[s:s+9000])
-              else:
-                  print(html[:6000])
-              # buttons that might change month
-              for el in pg.query_selector_all("button, a"):
-                  t = (el.inner_text() or "").strip()
-                  if t and len(t) < 40: print("BTN", repr(t), el.get_attribute("aria-label"), el.get_attribute("href"))
-              print("=== NETWORK ===")
-              for e in log: print(json.dumps(e)[:3000])
-              b.close()
+          UA="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+          B=https://museum-tickets.nintendo.com
+          echo "=== API plain curl"
+          curl -s -m 20 -A "$UA" -w "\nHTTP %{http_code}\n" "$B/en/api/calendar?target_year=2027&target_month=1" > jan.json; tail -1 jan.json
+          python3 - <<'PY'
+          import json
+          raw=open('jan.json').read().rsplit('\nHTTP',1)[0]
+          d=json.loads(raw)
+          print("TOP KEYS", list(d.keys()), list(d['data'].keys()))
+          for k,v in d['data']['calendar'].items():
+              print(k, v['apply_type'], v['sale_status'], v['open_status'], v['holiday'], (v['day_label'] or {}).get('message'), v['is_holding'])
+          other={k:v for k,v in d['data'].items() if k!='calendar'}
+          print("OTHER", json.dumps(other)[:1500])
           PY
-          python probe.py
+          echo "=== Dec"
+          curl -s -m 20 -A "$UA" "$B/en/api/calendar?target_year=2026&target_month=12" | python3 -c "import json,sys; d=json.load(sys.stdin)['data']['calendar']; [print(k,v['apply_type'],v['sale_status'],v['open_status']) for k,v in d.items()]"
+          echo "=== scripts"
+          curl -s -m 20 -A "$UA" "$B/en/calendar" > cal.html
+          grep -oE '(src|href)="[^"]+\.js[^"]*"' cal.html | sort -u | head -40
+          mkdir js
+          for s in $(grep -oE 'src="[^"]+\.js[^"]*"' cal.html | sed 's/src="//;s/"$//' | sort -u); do
+            case "$s" in http*) u="$s";; //*) u="https:$s";; *) u="$B$s";; esac
+            f=js/$(echo "$s" | md5sum | cut -c1-8).js; curl -s -m 20 -A "$UA" "$u" -o "$f"
+          done
+          echo "=== js mentions"
+          for f in js/*.js; do
+            grep -l "sale_status\|saleStatus\|calendar_circle\|calendar_hyphen" "$f" >/dev/null && echo "FILE $f $(wc -c <$f)"
+          done
+          python3 - <<'PY'
+          import glob,re
+          for f in glob.glob('js/*.js'):
+              t=open(f,errors='ignore').read()
+              for pat in ['sale_status','saleStatus','calendar_circle','calendar_hyphen','calendar_diamond','open_status','openStatus','apply_type','applyType']:
+                  for m in list(re.finditer(pat,t))[:6]:
+                      s=max(0,m.start()-300); print(f"--- {f} {pat}\n"+t[s:m.start()+400].replace('\n',' '))
+          PY
