@@ -1,106 +1,100 @@
 name: Nintendo Museum Jan 4 watcher
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "37 */2 * * *"
   workflow_dispatch:
     inputs:
       test: {description: "Send a test alert", type: boolean, default: false}
 permissions: {issues: write, contents: read}
-concurrency: {group: nintendo-watch, cancel-in-progress: false}
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 355
     steps:
       - name: Stop after the visit date
         id: gate
         run: |
           # Jan 4 2027 00:00 JST = Jan 3 15:00 UTC
           if [ "$(date -u +%s)" -ge "$(date -u -d '2027-01-03 15:00' +%s)" ]; then echo "go=0" >> "$GITHUB_OUTPUT"; else echo "go=1" >> "$GITHUB_OUTPUT"; fi
-      - name: Restore last snapshot
-        if: steps.gate.outputs.go == '1'
-        uses: actions/cache/restore@v4
-        with:
-          path: snap
-          key: nm-snap-${{ github.run_id }}
-          restore-keys: nm-snap-
       - name: Browser cache
         if: steps.gate.outputs.go == '1'
         uses: actions/cache@v4
-        with: {path: ~/.cache/ms-playwright, key: pw-chromium-v1}
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-chromium-v1
       - name: Install browser
         if: steps.gate.outputs.go == '1'
         run: pip install -q playwright && python -m playwright install --with-deps chromium > /dev/null
-      - name: Check Jan 4
+      - name: Watch Jan 4
         if: steps.gate.outputs.go == '1'
-        id: check
         env:
           TEST: "${{ inputs.test }}"
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           cat > check.py <<'PY'
-          import json, os
+          # Checks every 5 minutes for ~5.5 hours (GitHub only starts scheduled runs every couple of hours).
+          # Emails only when Jan 4 stops showing as sold out. Failed loads are ignored.
+          import json, os, time, urllib.request
+          from datetime import datetime, timezone, timedelta
           from playwright.sync_api import sync_playwright
           PAGE = "https://museum-tickets.nintendo.com/en/calendar"
           DAY = "2027-01-04"
+          END = datetime(2027, 1, 3, 15, 0, tzinfo=timezone.utc)
           UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
-          rec = None
-          for attempt in range(3):
-              try:
-                  with sync_playwright() as p:
-                      b = p.chromium.launch()
-                      pg = b.new_page(locale="en-US", user_agent=UA)
-                      with pg.expect_response(lambda r: "api/calendar" in r.url and "target_year=2027" in r.url
-                                              and "target_month=1" in r.url and "target_month=1" == r.url.split("&")[-1], timeout=45000) as ri:
-                          pg.goto(PAGE, wait_until="domcontentloaded", timeout=45000)
-                      data = ri.value.json()
-                      b.close()
-                  rec = data["data"]["calendar"][DAY]
-                  break
-              except Exception as e:
-                  print("attempt", attempt, "failed:", e)
-          os.makedirs("snap", exist_ok=True)
-          prev = open("snap/state.txt").read().strip() if os.path.exists("snap/state.txt") else ""
-          test = os.environ.get("TEST") == "true"
-          out = open(os.environ["GITHUB_OUTPUT"], "a")
-          def put(k, v): out.write(f"{k}<<EOF_X\n{v}\nEOF_X\n")
-          if rec is None:
-              print("Could not read the calendar this run; trying again next run.")
-              put("alert", "1" if test else "0"); put("save", "0")
-              put("title", "TEST: Nintendo Museum watcher ran, but the calendar didn't load")
-              put("body", f"@jordan-shapiro Test alert. The calendar didn't load on this run: {PAGE}")
-              out.close(); raise SystemExit(0)
-          state = f"sale={rec.get('sale_status')} open={rec.get('open_status')} apply={rec.get('apply_type')} closure={rec.get('is_temporary_closure')}"
-          print("Jan 4:", state, "| previous:", prev or "(none)")
-          # Sold out (hyphen) = open day with sale_status 2. Anything else on an open day means it changed.
-          looks_open = rec.get("open_status") == 1 and rec.get("sale_status") not in (2, None)
-          changed = bool(prev) and state != prev
-          alert = test or (changed and state != "") or (not prev and looks_open)
-          if test:
-              title = "TEST: Nintendo Museum watcher is working"
-          elif looks_open:
-              title = "Nintendo Museum: Jan 4 tickets may be available. Buy now"
-          else:
-              title = "Nintendo Museum: Jan 4 status changed. Take a look"
-          body = (f"@jordan-shapiro {'Buy now' if looks_open else 'Check it'}: {PAGE}\n\n"
+          TITLE = "Nintendo Museum: Jan 4 tickets may be available. Buy now"
+          BODY = ("@jordan-shapiro Buy now: " + PAGE + "\n\n"
                   "Sign in with your Nintendo Account, open January, tap 4, and grab any time slot.")
-          put("alert", "1" if alert else "0"); put("save", "1" if state != prev else "0")
-          put("title", title); put("body", body)
-          open("snap/state.txt", "w").write(state)
-          out.close()
+          API = "https://api.github.com/repos/" + os.environ["REPO"]
+          HDR = {"Authorization": "Bearer " + os.environ["GH_TOKEN"], "Accept": "application/vnd.github+json"}
+
+          def gh(method, path, data=None):
+              req = urllib.request.Request(API + path, method=method, headers=HDR,
+                                           data=json.dumps(data).encode() if data else None)
+              return json.loads(urllib.request.urlopen(req, timeout=30).read() or b"null")
+
+          def alert(title, body):
+              since = datetime.now(timezone.utc) - timedelta(hours=12)
+              for i in gh("GET", "/issues?state=open&per_page=50"):
+                  made = datetime.fromisoformat(i["created_at"].replace("Z", "+00:00"))
+                  if i["title"] == title and made > since:
+                      print("Already alerted (#%d); not sending again." % i["number"]); return
+              n = gh("POST", "/issues", {"title": title, "body": body})["number"]
+              print("ALERT sent as issue #%d" % n)
+
+          def read_day(p):
+              b = p.chromium.launch()
+              try:
+                  pg = b.new_page(locale="en-US", user_agent=UA)
+                  with pg.expect_response(lambda r: "api/calendar" in r.url and r.url.endswith("target_year=2027&target_month=1"),
+                                          timeout=45000) as ri:
+                      pg.goto(PAGE, wait_until="domcontentloaded", timeout=45000)
+                  return ri.value.json()["data"]["calendar"][DAY]
+              finally:
+                  b.close()
+
+          with sync_playwright() as p:
+              if os.environ.get("TEST") == "true":
+                  try:
+                      rec = read_day(p); now = "sold out" if rec.get("sale_status") == 2 else "NOT sold out"
+                  except Exception as e:
+                      now = f"couldn't load ({e.__class__.__name__})"
+                  gh("POST", "/issues", {"title": "TEST: Nintendo Museum watcher is working",
+                                         "body": "@jordan-shapiro Test alert. Jan 4 right now: " + now})
+                  raise SystemExit(0)
+              stop = min(END, datetime.now(timezone.utc) + timedelta(minutes=330))
+              while datetime.now(timezone.utc) < stop:
+                  try:
+                      rec = read_day(p)
+                      state = f"sale={rec.get('sale_status')} open={rec.get('open_status')}"
+                      # Sold out shows as open_status 1 + sale_status 2. Anything else on this open day = worth a look.
+                      looks_open = rec.get("open_status") == 1 and rec.get("sale_status") not in (2, None)
+                      print(datetime.now(timezone.utc).strftime("%H:%M"), "Jan 4:", state, "OPEN" if looks_open else "sold out")
+                      if looks_open:
+                          alert(TITLE, BODY)
+                  except Exception as e:
+                      print(datetime.now(timezone.utc).strftime("%H:%M"), "couldn't load, ignoring:", e.__class__.__name__)
+                  time.sleep(300)
+          print("Done for this run.")
           PY
           python check.py
-      - name: Save snapshot
-        if: steps.check.outputs.save == '1'
-        uses: actions/cache/save@v4
-        with:
-          path: snap
-          key: nm-snap-${{ github.run_id }}
-      - name: Alert
-        if: steps.check.outputs.alert == '1'
-        uses: actions/github-script@v7
-        env:
-          TITLE: ${{ steps.check.outputs.title }}
-          BODY: ${{ steps.check.outputs.body }}
-        with:
-          script: |
-            await github.rest.issues.create({owner: context.repo.owner, repo: context.repo.repo, title: process.env.TITLE, body: process.env.BODY});
