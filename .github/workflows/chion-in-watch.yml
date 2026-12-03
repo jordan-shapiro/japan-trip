@@ -1,115 +1,82 @@
-# Watches Chion-in's New Year's Eve bell (Joya no Kane) application page for
-# cancellations. When the "full" notice disappears, a form appears, or the page
-# text changes in any way, it opens an issue mentioning @jordan-shapiro.
-# Stops on its own after applications close (Dec 24, 2026, 4:59 PM Japan time).
 name: Chion-in bell watcher
-
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "7 */2 * * *"
   workflow_dispatch:
     inputs:
-      test:
-        description: "Send a test alert"
-        type: boolean
-        default: false
-
-permissions:
-  issues: write
-  contents: read
-
-concurrency:
-  group: chion-in-watch
-  cancel-in-progress: false
-
+      test: {description: "Send a test alert", type: boolean, default: false}
+permissions: {issues: write, contents: read}
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 355
     steps:
-      - name: Restore last snapshot
-        uses: actions/cache/restore@v4
-        with:
-          path: snap
-          key: chion-snap-${{ github.run_id }}
-          restore-keys: chion-snap-
-
-      - name: Fetch and compare
-        id: check
+      - name: Watch the application page
         env:
-          TEST: ${{ inputs.test }}
+          TEST: "${{ inputs.test }}"
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           python3 - <<'PY'
-          import hashlib, html, os, re, sys, time, urllib.request
-          from datetime import datetime, timezone
+          # Checks every 5 minutes for ~5.5 hours (GitHub only starts scheduled runs every couple of hours).
+          # Emails only when the real form is showing AND the "full" notice is gone. Error pages are ignored.
+          import html, json, os, re, time, urllib.request
+          from datetime import datetime, timezone, timedelta
           URL = "https://www.chion-in.or.jp/special/joya/form.php"
           FULL = "事前申込は定員に達しました"
-          out = open(os.environ["GITHUB_OUTPUT"], "a")
-          def put(k, v):
-              out.write(f"{k}<<__E__\n{v}\n__E__\n")
-          if datetime.now(timezone.utc) > datetime(2026, 12, 24, 8, 0, tzinfo=timezone.utc):
-              print("Application period is over; nothing to watch."); put("alert", "0"); put("save", "0"); sys.exit(0)
-          raw = None
-          for attempt in range(3):
+          END = datetime(2026, 12, 24, 8, 0, tzinfo=timezone.utc)
+          UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+          TITLE_OPEN = "Chion-in bell: a spot may be open. Apply now"
+          BODY = ("@jordan-shapiro Apply now: " + URL + "\n\n"
+                  "Pick the latest group. Adults and the 13-year-old pay ¥3,000 each; the 10-year-old is free.")
+          API = "https://api.github.com/repos/" + os.environ["REPO"]
+          HDR = {"Authorization": "Bearer " + os.environ["GH_TOKEN"], "Accept": "application/vnd.github+json"}
+
+          def gh(method, path, data=None):
+              req = urllib.request.Request(API + path, method=method, headers=HDR,
+                                           data=json.dumps(data).encode() if data else None)
+              return json.loads(urllib.request.urlopen(req, timeout=30).read() or b"null")
+
+          def alert(title, body):
+              # Skip if the same alert is already open from the last 12 hours (avoids repeats from overlapping runs).
+              since = datetime.now(timezone.utc) - timedelta(hours=12)
+              for i in gh("GET", "/issues?state=open&per_page=50"):
+                  made = datetime.fromisoformat(i["created_at"].replace("Z", "+00:00"))
+                  if i["title"] == title and made > since:
+                      print("Already alerted (#%d); not sending again." % i["number"]); return
+              n = gh("POST", "/issues", {"title": title, "body": body})["number"]
+              print("ALERT sent as issue #%d" % n)
+
+          def check():
               try:
-                  req = urllib.request.Request(URL, headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15", "Accept-Language": "ja,en;q=0.8"})
-                  raw = urllib.request.urlopen(req, timeout=25).read().decode("utf-8", "replace"); break
+                  req = urllib.request.Request(URL, headers={"User-Agent": UA, "Accept-Language": "ja,en;q=0.8"})
+                  raw = urllib.request.urlopen(req, timeout=25).read().decode("utf-8", "replace")
               except Exception as e:
-                  print("fetch failed:", e); time.sleep(5)
-          if raw is None:
-              put("alert", "0"); put("save", "0"); sys.exit(0)
-          body = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", raw)
-          fields = len(re.findall(r"(?i)<(input|select|textarea)\b", body))
-          forms = len(re.findall(r"(?i)<form\b", body))
-          text = html.unescape(re.sub(r"\s+", " ", re.sub(r"(?s)<[^>]+>", " ", body))).strip()
-          full = FULL in text
-          sig = hashlib.sha256(f"{text}|{forms}|{fields}".encode()).hexdigest()
-          os.makedirs("snap", exist_ok=True)
-          prev = open("snap/sig.txt").read().strip() if os.path.exists("snap/sig.txt") else None
-          prev_full = open("snap/full.txt").read().strip() == "1" if os.path.exists("snap/full.txt") else True
-          print(f"full_notice={full} forms={forms} fields={fields} sig={sig[:12]} prev={(prev or 'none')[:12]}")
-          alert, reason = False, ""
+                  return "unreadable", f"fetch failed: {e}"
+              body = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", raw)
+              forms = len(re.findall(r"(?i)<form\b", body))
+              fields = len(re.findall(r"(?i)<(input|select|textarea)\b", body))
+              text = html.unescape(re.sub(r"\s+", " ", re.sub(r"(?s)<[^>]+>", " ", body))).strip()
+              info = f"forms={forms} fields={fields} chars={len(text)}"
+              if FULL in text:
+                  return "full", info
+              if forms >= 1 and ("知恩院" in text or "除夜" in text):
+                  return "open", info
+              return "unreadable", info + " | " + text[:160]
+
           if os.environ.get("TEST") == "true":
-              alert, reason = True, "Test alert: the watcher is running and can reach you."
-          elif not full and prev_full:
-              alert, reason = True, "The 'full' notice is GONE. A cancellation may have reopened the form. Apply now."
-          elif prev is not None and sig != prev:
-              alert, reason = True, "The application page changed. Check it now."
-          elif prev is None and not full:
-              alert, reason = True, "First check: the page does not show the 'full' notice. Check it now."
-          open("snap/sig.txt", "w").write(sig)
-          open("snap/full.txt", "w").write("1" if full else "0")
-          put("save", "1" if (prev is None or sig != prev) else "0")
-          put("alert", "1" if alert else "0")
-          if os.environ.get("TEST") == "true":
-              title = "TEST: Chion-in bell watcher is working"
-          elif not full:
-              title = "Chion-in bell: a spot may be open. Apply now"
-          else:
-              title = "Chion-in bell page changed. Take a look"
-          put("title", title)
-          put("body", "\n".join([
-              "@jordan-shapiro " + ("Apply now: " if not full else "Check it: ") + URL, "",
-              "Pick the latest group. Adults and the 13-year-old pay ¥3,000 each; the 10-year-old is free.",
-          ]))
+              state, info = check()
+              print("Test check:", state, info)
+              gh("POST", "/issues", {"title": "TEST: Chion-in bell watcher is working",
+                                     "body": "@jordan-shapiro Test alert. Right now the page reads: " + state})
+              raise SystemExit(0)
+
+          stop = min(END, datetime.now(timezone.utc) + timedelta(minutes=330))
+          while datetime.now(timezone.utc) < stop:
+              state, info = check()
+              print(datetime.now(timezone.utc).strftime("%H:%M"), state, info)
+              if state == "open":
+                  alert(TITLE_OPEN, BODY)
+              time.sleep(300)
+          print("Done for this run.")
           PY
-
-      - name: Save snapshot
-        if: steps.check.outputs.save == '1'
-        uses: actions/cache/save@v4
-        with:
-          path: snap
-          key: chion-snap-${{ github.run_id }}
-
-      - name: Alert
-        if: steps.check.outputs.alert == '1'
-        uses: actions/github-script@v7
-        env:
-          TITLE: ${{ steps.check.outputs.title }}
-          BODY: ${{ steps.check.outputs.body }}
-        with:
-          script: |
-            await github.rest.issues.create({
-              owner: context.repo.owner, repo: context.repo.repo,
-              title: process.env.TITLE, body: process.env.BODY,
-            });
