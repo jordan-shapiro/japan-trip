@@ -19,7 +19,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           python3 - <<'PY'
-          # Checks every 5 minutes for ~5.5 hours (GitHub only starts scheduled runs every couple of hours).
+          # Checks every minute for ~5.5 hours (GitHub only starts scheduled runs every couple of hours).
           # Emails only when the real form is showing AND the "full" notice is gone. Error pages are ignored.
           import html, json, os, re, time, urllib.request
           from datetime import datetime, timezone, timedelta
@@ -64,6 +64,7 @@ jobs:
               try:
                   req = urllib.request.Request(URL, headers={"User-Agent": UA, "Accept-Language": "ja,en;q=0.8"})
                   raw = urllib.request.urlopen(req, timeout=25).read().decode("utf-8", "replace")
+                  global LAST_RAW; LAST_RAW = raw
               except Exception as e:
                   return "unreadable", f"fetch failed: {e}"
               body = re.sub(r"(?is)<(script|style|noscript)[^>]*>.*?</\1>", " ", raw)
@@ -87,14 +88,31 @@ jobs:
 
           stop = min(END, datetime.now(timezone.utc) + timedelta(minutes=330))
           last = None
+          dumped = False
+          LAST_RAW = ""
           while datetime.now(timezone.utc) < stop:
               state, info = check()
               print(datetime.now(timezone.utc).strftime("%H:%M"), state, info)
               # Email each time the form opens up (again), not just the first time.
               if state == "open" and last != "open":
                   alert(TITLE_OPEN, BODY)
+              if state == "open" and not dumped:
+                  # Record the form's field labels (no personal data) so a fill-in guide can be made.
+                  body_html = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", LAST_RAW)
+                  print("FORM FIELDS:")
+                  for m in re.finditer(r"(?is)<(label|th|dt|legend)[^>]*>(.*?)</\1>|<(input|select|textarea)\b([^>]*)>", body_html):
+                      if m.group(2):
+                          s = html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", m.group(2)))).strip()
+                          if s: print("  LABEL", s[:120])
+                      else:
+                          a2 = m.group(4)
+                          g = lambda k: (re.search(k + r'="([^"]*)"', a2) or [None, ""])[1]
+                          print("  FIELD", m.group(3), "name=" + g("name"), "type=" + g("type"), "value=" + g("value")[:40], "ph=" + g("placeholder")[:40])
+                  for m in re.finditer(r"(?is)<option[^>]*>(.*?)</option>", body_html):
+                      print("  OPTION", html.unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip()[:80])
+                  dumped = True
               if state != "unreadable":
                   last = state
-              time.sleep(300)
+              time.sleep(60)
           print("Done for this run.")
           PY
