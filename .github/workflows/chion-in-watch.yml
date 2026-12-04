@@ -38,9 +38,9 @@ jobs:
               return json.loads(urllib.request.urlopen(req, timeout=30).read() or b"null")
 
           def alert(title, body):
-              # Skip if the same alert is already open from the last 12 hours (avoids repeats from overlapping runs).
-              since = datetime.now(timezone.utc) - timedelta(hours=12)
-              for i in gh("GET", "/issues?state=open&per_page=50"):
+              # Skip if the same alert went out in the last 40 minutes (avoids repeats from overlapping runs).
+              since = datetime.now(timezone.utc) - timedelta(minutes=40)
+              for i in gh("GET", "/issues?state=all&per_page=50"):
                   made = datetime.fromisoformat(i["created_at"].replace("Z", "+00:00"))
                   if i["title"] == title and made > since:
                       print("Already alerted (#%d); not sending again." % i["number"]); return
@@ -72,11 +72,15 @@ jobs:
               raise SystemExit(0)
 
           stop = min(END, datetime.now(timezone.utc) + timedelta(minutes=330))
+          last = None
           while datetime.now(timezone.utc) < stop:
               state, info = check()
               print(datetime.now(timezone.utc).strftime("%H:%M"), state, info)
-              if state == "open":
+              # Email each time the form opens up (again), not just the first time.
+              if state == "open" and last != "open":
                   alert(TITLE_OPEN, BODY)
+              if state != "unreadable":
+                  last = state
               time.sleep(300)
           print("Done for this run.")
           PY
