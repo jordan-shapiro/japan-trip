@@ -30,6 +30,7 @@ jobs:
         env:
           TEST: "${{ inputs.test }}"
           GH_TOKEN: ${{ github.token }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           REPO: ${{ github.repository }}
         run: |
           cat > check.py <<'PY'
@@ -53,6 +54,17 @@ jobs:
                                            data=json.dumps(data).encode() if data else None)
               return json.loads(urllib.request.urlopen(req, timeout=30).read() or b"null")
 
+          def push(title, body, url, test=False):
+              topic = os.environ.get("NTFY_TOPIC", "").strip()
+              if not topic:
+                  print("No NTFY_TOPIC secret set; phone push skipped."); return
+              hdr = {"Title": title.encode("utf-8"), "Priority": "3" if test else "5", "Tags": "bell" if "Chion" in title else "video_game", "Click": url}
+              try:
+                  urllib.request.urlopen(urllib.request.Request("https://ntfy.sh/" + topic, data=body.encode("utf-8"), headers=hdr, method="POST"), timeout=20)
+                  print("Phone push sent.")
+              except Exception as e:
+                  print("Phone push failed:", e)
+
           def alert(title, body):
               since = datetime.now(timezone.utc) - timedelta(hours=12)
               for i in gh("GET", "/issues?state=open&per_page=50"):
@@ -61,6 +73,7 @@ jobs:
                       print("Already alerted (#%d); not sending again." % i["number"]); return
               n = gh("POST", "/issues", {"title": title, "body": body})["number"]
               print("ALERT sent as issue #%d" % n)
+              push(title, "Sign in with your Nintendo Account, open January, tap 4, and grab any time slot.", PAGE)
 
           def read_day(p):
               b = p.chromium.launch()
@@ -81,6 +94,7 @@ jobs:
                       now = f"couldn't load ({e.__class__.__name__})"
                   gh("POST", "/issues", {"title": "TEST: Nintendo Museum watcher is working",
                                          "body": "@jordan-shapiro Test alert. Jan 4 right now: " + now})
+                  push("TEST: Nintendo Museum alert", "If you see this, phone alerts work. Jan 4 right now: " + now, PAGE, test=True)
                   raise SystemExit(0)
               stop = min(END, datetime.now(timezone.utc) + timedelta(minutes=330))
               while datetime.now(timezone.utc) < stop:

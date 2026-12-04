@@ -15,6 +15,7 @@ jobs:
         env:
           TEST: "${{ inputs.test }}"
           GH_TOKEN: ${{ github.token }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           REPO: ${{ github.repository }}
         run: |
           python3 - <<'PY'
@@ -37,6 +38,17 @@ jobs:
                                            data=json.dumps(data).encode() if data else None)
               return json.loads(urllib.request.urlopen(req, timeout=30).read() or b"null")
 
+          def push(title, body, url, test=False):
+              topic = os.environ.get("NTFY_TOPIC", "").strip()
+              if not topic:
+                  print("No NTFY_TOPIC secret set; phone push skipped."); return
+              hdr = {"Title": title.encode("utf-8"), "Priority": "3" if test else "5", "Tags": "bell" if "Chion" in title else "video_game", "Click": url}
+              try:
+                  urllib.request.urlopen(urllib.request.Request("https://ntfy.sh/" + topic, data=body.encode("utf-8"), headers=hdr, method="POST"), timeout=20)
+                  print("Phone push sent.")
+              except Exception as e:
+                  print("Phone push failed:", e)
+
           def alert(title, body):
               # Skip if the same alert went out in the last 40 minutes (avoids repeats from overlapping runs).
               since = datetime.now(timezone.utc) - timedelta(minutes=40)
@@ -46,6 +58,7 @@ jobs:
                       print("Already alerted (#%d); not sending again." % i["number"]); return
               n = gh("POST", "/issues", {"title": title, "body": body})["number"]
               print("ALERT sent as issue #%d" % n)
+              push(title, "Pick the latest group. Adults and the 13-year-old pay ¥3,000 each; the 10-year-old is free.", URL)
 
           def check():
               try:
@@ -69,6 +82,7 @@ jobs:
               print("Test check:", state, info)
               gh("POST", "/issues", {"title": "TEST: Chion-in bell watcher is working",
                                      "body": "@jordan-shapiro Test alert. Right now the page reads: " + state})
+              push("TEST: Chion-in bell alert", "If you see this, phone alerts work. Right now the form reads: " + state, URL, test=True)
               raise SystemExit(0)
 
           stop = min(END, datetime.now(timezone.utc) + timedelta(minutes=330))
