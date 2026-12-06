@@ -1,0 +1,27 @@
+{
+  "party": 4,
+  "windows": [
+    {"date": "2026-12-25", "label": "Fri Dec 25 dinner", "from": "18:00", "to": "21:00"},
+    {"date": "2026-12-26", "label": "Sat Dec 26 lunch", "from": "11:00", "to": "13:30"},
+    {"date": "2026-12-26", "label": "Sat Dec 26 dinner", "from": "18:00", "to": "21:00"},
+    {"date": "2026-12-28", "label": "Mon Dec 28 dinner", "from": "18:00", "to": "21:00"}
+  ],
+  "tablecheck": [
+    {"name": "Sazenka (Chinese)", "slug": "sazenka", "source": "Tabelog Gold, OAD", "kids": "Kids: booking with children is by phone only (050-3188-8819)"},
+    {"name": "acá 1° (Spanish)", "slug": "aka", "source": "Tabelog Gold", "kids": "Kids: OK if they eat the full course (count them as adults)"},
+    {"name": "Sumibi Yakiniku Nakahara", "slug": "sumibiyakinikunakahara", "source": "OAD", "kids": "Kids: under 16 not at the counter; tables OK"},
+    {"name": "Ebisu Yoroniku (yakiniku)", "slug": "ebisu-yoroniku", "source": "OAD", "kids": "Kids: no elementary-school children (the 10-year-old can't go)"},
+    {"name": "Sézanne (French)", "slug": "fourseasons-tokyo-sezanne", "source": "OAD, Tabelog Silver", "kids": "Kids: 13 and older only (the 10-year-old can't go)"}
+  ],
+  "pocket": [
+    {"name": "Sazenka (Chinese)", "id": "244148", "source": "Tabelog Gold, OAD", "kids": "Kids: booking with children is by phone only"},
+    {"name": "Kioicho Mitani (sushi)", "id": "244246", "source": "Tabelog Gold, OAD", "kids": "Kids: check the booking page"},
+    {"name": "MAZ (Peruvian)", "id": "245393", "source": "OAD", "kids": "Kids: check the booking page"},
+    {"name": "Narisawa", "id": "244896", "source": "OAD, La Liste", "kids": "Kids: check the booking page"},
+    {"name": "RyuGin (Japanese)", "id": "243688", "source": "OAD", "kids": "Kids: check the booking page"},
+    {"name": "Florilège (French)", "id": "243674", "source": "OAD", "kids": "Kids: check the booking page"},
+    {"name": "ESqUISSE (French)", "id": "245411", "source": "OAD", "kids": "Kids: check the booking page"},
+    {"name": "Crony (French)", "id": "244129", "source": "OAD", "kids": "Kids: check the booking page"},
+    {"name": "Ebisu Yoroniku (yakiniku)", "id": "244717", "source": "OAD", "kids": "Kids: no elementary-school children (the 10-year-old can't go)"}
+  ]
+}
