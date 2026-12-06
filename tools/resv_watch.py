@@ -69,18 +69,29 @@ def check_tablecheck(ctx, r):
     finally: pg.close()
     return found
 
-PC_Q = "query VenueAvailabilityCalendar($id: ID!) { venue(id: $id) { availabilityCalendar { reservationDates waitlistDates } } }"
+PC_Q = ("query AvailabilitySearch($venueId: ID!, $date: ISO8601Date!) { availabilitySearch(venueId: $venueId, date: $date) {"
+        " ... on ReservableAvailability { startTime seatingType maxPartySize minPartySize course { name costPerGuest serviceType } __typename }"
+        " ... on WaitlistableAvailability { startTime maxPartySize minPartySize __typename } __typename } }")
 def check_pocket(pg, r):
-    try:
-        j = pg.evaluate("async (b)=>{const x=await fetch('/graphql',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});return await x.json()}",
-                        {"operationName": "VenueAvailabilityCalendar", "variables": {"id": r["id"]}, "query": PC_Q})
-        cal = j["data"]["venue"]["availabilityCalendar"]
-        days = {str(d)[:10] for d in (cal.get("reservationDates") or [])}
-        hits = sorted({w["date"] for w in W["windows"]} & days)
-        print(f"  {r['name']}: open dates in window {hits or 'none'} ({len(days)} open dates overall)")
-        return hits
-    except Exception as e:
-        print(f"  {r['name']}: error {e.__class__.__name__}: {str(e)[:120]}"); return []
+    """Only real, bookable slots that seat exactly our party inside a watch window (waitlist-only slots are ignored)."""
+    found = []
+    for d in sorted({w["date"] for w in W["windows"]}):
+        try:
+            j = pg.evaluate("async (b)=>{const x=await fetch('/graphql',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});return await x.json()}",
+                            {"operationName": "AvailabilitySearch", "variables": {"venueId": r["id"], "date": d}, "query": PC_Q})
+            for a in (j.get("data") or {}).get("availabilitySearch") or []:
+                if a.get("__typename") != "ReservableAvailability": continue
+                if not (a.get("minPartySize", 99) <= PARTY <= a.get("maxPartySize", 0)): continue
+                t = a["startTime"][11:16]; secs = hm(t)
+                for w in W["windows"]:
+                    if w["date"] == d and hm(w["from"]) <= secs <= hm(w["to"]):
+                        c = a.get("course") or {}
+                        found.append((w, t, f"{c.get('name','').strip()[:50]}, ¥{c.get('costPerGuest','?'):,}/person" if isinstance(c.get('costPerGuest'), int) else c.get('name','')))
+        except Exception as e:
+            print(f"  {r['name']} {d}: error {e.__class__.__name__}: {str(e)[:120]}")
+        time.sleep(0.7)
+    print(f"  {r['name']}: {len(found)} bookable slots for {PARTY} in windows")
+    return found
 
 def fmt_day(d): return datetime.strptime(d, "%Y-%m-%d").strftime("%a %b %-d")
 
@@ -97,11 +108,12 @@ def one_pass(ctx, pcpage):
                   f"https://www.tablecheck.com/en/shops/{r['slug']}/reserve?num_people={PARTY}&start_date={day}")
         time.sleep(2)
     for r in W["pocket"]:
-        for d in check_pocket(pcpage, r):
-            alert(f"Open date: {r['name']}, {fmt_day(d)}",
-                  f"{r['name']} shows open tables on {fmt_day(d)} on Pocket Concierge. Check times for {PARTY}. {r['kids']}. ({r['source']})",
+        by = {}
+        for w, t, course in check_pocket(pcpage, r): by.setdefault(w["label"], []).append(f"{t} ({course})")
+        for label, items in by.items():
+            alert(f"Table for {PARTY}: {r['name']}, {label}",
+                  f"{r['name']} has a table for {PARTY} on {label}: {'; '.join(sorted(set(items)))} (Pocket Concierge). {r['kids']}. ({r['source']})",
                   f"https://pocket-concierge.jp/en/restaurants/{r['id']}")
-        time.sleep(1)
 
 def main():
     test = os.environ.get("TEST") == "true"
