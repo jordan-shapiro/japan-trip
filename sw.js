@@ -36,10 +36,8 @@ self.addEventListener('fetch', e => {
       if (res && res.ok) c.put(req, res.clone());
       return res;
     });
-    // Only the main app falls back to the main app's saved copy; any other page (like /test/) uses its own copy or waits.
-    const isRoot = url.pathname.replace(/index\.html$/, '') === new URL('./', self.registration.scope).pathname;
     const saved = () => c.match(req, {ignoreSearch: true})
-      .then(hit => hit || (req.mode === 'navigate' && isRoot ? c.match('./index.html') : undefined));
+      .then(hit => hit || (req.mode === 'navigate' ? c.match('./index.html') : undefined));
     const timer = new Promise(r => setTimeout(r, 4000, 'slow'));
     try {
       const first = await Promise.race([net, timer]);
