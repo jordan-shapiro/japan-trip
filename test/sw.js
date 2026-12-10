@@ -1,7 +1,11 @@
 // Offline helper for the TEST copy only. It never serves the main app's page.
 const CACHE = 'jp26-test-v3';
 const SCOPE = new URL(self.registration.scope).pathname;
-self.addEventListener('install', e => { self.skipWaiting(); });
+self.addEventListener('install', e => {
+  // keep a copy of the page from the first visit, so airplane mode works before a second load
+  e.waitUntil(caches.open(CACHE).then(c => fetch(SCOPE, {cache: 'no-cache', credentials: 'same-origin'}).then(r => r.ok ? c.put(SCOPE, r) : null)).catch(() => {}));
+  self.skipWaiting();
+});
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('jp26-test') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
