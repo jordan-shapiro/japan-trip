@@ -1,5 +1,5 @@
 // Offline helper for the TEST copy only. It never serves the main app's page.
-const CACHE = 'jp26-test-v3';
+const CACHE = 'jp26-test-v4';
 const SCOPE = new URL(self.registration.scope).pathname;
 self.addEventListener('install', e => {
   // keep a copy of the page from the first visit, so airplane mode works before a second load
