@@ -1,0 +1,135 @@
+name: Hachigou Dec 26 watcher
+on:
+  schedule:
+    - cron: "7 */2 * * *"
+  workflow_dispatch:
+    inputs:
+      test: {description: "Send a test alert", type: boolean, default: false}
+permissions: {issues: write, contents: read}
+concurrency: {group: hachigou-watch, cancel-in-progress: false}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - name: Stop after the target time
+        id: gate
+        run: |
+          # Dec 26 2026 12:00 JST = Dec 26 03:00 UTC
+          if [ "$(date -u +%s)" -ge "$(date -u -d '2026-12-26 03:00' +%s)" ]; then echo "go=0" >> "$GITHUB_OUTPUT"; else echo "go=1" >> "$GITHUB_OUTPUT"; fi
+      - name: Browser cache
+        if: steps.gate.outputs.go == '1'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-chromium-v1
+      - name: Install browser
+        if: steps.gate.outputs.go == '1'
+        run: pip install -q playwright && python -m playwright install --with-deps chromium > /dev/null
+      - name: Watch Dec 26
+        if: steps.gate.outputs.go == '1'
+        env:
+          TEST: "${{ inputs.test }}"
+          GH_TOKEN: ${{ github.token }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          REPO: ${{ github.repository }}
+        run: |
+          cat > check.py <<'PY'
+          # Loads Hachigou's public booking page every 5 minutes for ~5.5 hours and reads the
+          # availability table a visitor sees (party of 4, Sat Dec 26). Read-only: never books.
+          # Alerts when a Dec 26 time stops showing as unavailable. Failed loads are ignored.
+          import json, os, time, urllib.request
+          from datetime import datetime, timezone, timedelta
+          from playwright.sync_api import sync_playwright
+          PAGE = "https://www.tablecheck.com/en/shops/ginza-hachigou/reserve?num_people=4"
+          DAY = "26"
+          WANT = ("12:00 PM", "12:30 PM")
+          END = datetime(2026, 12, 26, 3, 0, tzinfo=timezone.utc)
+          UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+          API = "https://api.github.com/repos/" + os.environ["REPO"]
+          HDR = {"Authorization": "Bearer " + os.environ["GH_TOKEN"], "Accept": "application/vnd.github+json"}
+
+          def gh(method, path, data=None):
+              req = urllib.request.Request(API + path, method=method, headers=HDR,
+                                           data=json.dumps(data).encode() if data else None)
+              return json.loads(urllib.request.urlopen(req, timeout=30).read() or b"null")
+
+          def push(title, body, test=False):
+              topic = os.environ.get("NTFY_TOPIC", "").strip()
+              if not topic:
+                  print("No NTFY_TOPIC secret set; phone push skipped."); return
+              hdr = {"Title": title.encode("utf-8"), "Priority": "3" if test else "5", "Tags": "ramen", "Click": PAGE}
+              try:
+                  urllib.request.urlopen(urllib.request.Request("https://ntfy.sh/" + topic, data=body.encode("utf-8"), headers=hdr, method="POST"), timeout=20)
+                  print("Phone push sent.")
+              except Exception as e:
+                  print("Phone push failed:", e)
+
+          def alert(times):
+              good = [t for t in times if t in WANT]
+              title = "Hachigou: Dec 26 seat for 4 open at " + ", ".join(times)
+              note = ("A noon or 12:30 seating still makes the 1:30 pancakes in Kichijoji."
+                      if good else "Only later times: these clash with the 1:30 pancakes and 4:00 Ghibli.")
+              body = ("Book on TableCheck now (you book and pay: 500 yen a person, non-refundable; "
+                      "2,500 yen a person if cancelled within 3 hours). " + note)
+              since = datetime.now(timezone.utc) - timedelta(hours=3)
+              for i in gh("GET", "/issues?state=open&per_page=50"):
+                  made = datetime.fromisoformat(i["created_at"].replace("Z", "+00:00"))
+                  if i["title"] == title and made > since:
+                      print("Already alerted (#%d); not sending again." % i["number"]); return
+              n = gh("POST", "/issues", {"title": title, "body": "@jordan-shapiro " + body + "\n\n" + PAGE})["number"]
+              print("ALERT sent as issue #%d" % n)
+              push(title, body)
+
+          def read_day(p):
+              b = p.chromium.launch()
+              try:
+                  pg = b.new_page(locale="en-US", user_agent=UA)
+                  pg.goto(PAGE, wait_until="domcontentloaded", timeout=45000)
+                  pg.wait_for_selector("#timetable-body .date-num", timeout=45000)
+                  for _ in range(4):
+                      days = [d.strip() for d in pg.locator("#timetable-body .date-num").all_inner_texts()]
+                      if DAY in days:
+                          break
+                      pg.locator("a.next-week.next_prev_btn").first.click()
+                      pg.wait_for_timeout(3000)
+                  else:
+                      raise RuntimeError("Dec 26 not shown")
+                  ci = days.index(DAY)
+                  rows = pg.evaluate("""ci => [...document.querySelectorAll('#timetable-collapse tr.timetable-row')].map(r => {
+                      const td = r.querySelectorAll('td')[ci];
+                      return [r.querySelector('th').textContent.trim(), td ? td.className.trim() : ''];
+                  })""", ci)
+                  if not rows:
+                      raise RuntimeError("no time rows")
+                  return rows
+              finally:
+                  b.close()
+
+          def open_times(rows):
+              return [t for t, c in rows if c not in ("not_available", "closed", "")]
+
+          with sync_playwright() as p:
+              if os.environ.get("TEST") == "true":
+                  try:
+                      rows = read_day(p); ot = open_times(rows)
+                      now = ("open at " + ", ".join(ot)) if ot else ("full (%d times checked)" % len(rows))
+                  except Exception as e:
+                      now = f"couldn't load ({e.__class__.__name__}: {e})"
+                  gh("POST", "/issues", {"title": "TEST: Hachigou watcher is working",
+                                         "body": "@jordan-shapiro Test alert. Dec 26 for 4 right now: " + now})
+                  push("TEST: Hachigou alert", "If you see this, phone alerts work. Dec 26 for 4 right now: " + now, test=True)
+                  raise SystemExit(0)
+              stop = min(END, datetime.now(timezone.utc) + timedelta(minutes=330))
+              while datetime.now(timezone.utc) < stop:
+                  try:
+                      rows = read_day(p); ot = open_times(rows)
+                      print(datetime.now(timezone.utc).strftime("%H:%M"), "Dec 26:", ("OPEN " + ", ".join(ot)) if ot else "full")
+                      if ot:
+                          alert(ot)
+                  except Exception as e:
+                      print(datetime.now(timezone.utc).strftime("%H:%M"), "couldn't load, ignoring:", e.__class__.__name__, e)
+                  time.sleep(300)
+          print("Done for this run.")
+          PY
+          python check.py
