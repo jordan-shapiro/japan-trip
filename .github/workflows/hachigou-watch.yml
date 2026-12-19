@@ -91,7 +91,7 @@ jobs:
                       days = [d.strip() for d in pg.locator("#timetable-body .date-num").all_inner_texts()]
                       if DAY in days:
                           break
-                      pg.locator("a.next-week.next_prev_btn").first.click()
+                      pg.evaluate("document.querySelector('a.next-week.next_prev_btn').click()")
                       pg.wait_for_timeout(3000)
                   else:
                       raise RuntimeError("Dec 26 not shown")
