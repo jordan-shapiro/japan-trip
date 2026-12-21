@@ -23,5 +23,16 @@
     {"name": "ESqUISSE (French)", "id": "245411", "source": "OAD", "kids": "Kids: check the booking page"},
     {"name": "Crony (French)", "id": "244129", "source": "OAD", "kids": "Kids: check the booking page"},
     {"name": "Ebisu Yoroniku (yakiniku)", "id": "244717", "source": "OAD", "kids": "Kids: no elementary-school children (the 10-year-old can't go)"}
+  ],
+  "sevenrooms": [
+    {"name": "The Pizza Bar on 38th (Mandarin Oriental)", "venue": "motyopizzabaron38", "source": "50 Top Pizza", "kids": "Kids: 6 and up at lunch, 10 and up at dinner",
+     "festive": {"slug": "from-tokyos-neighbouring-farms-to-the-pizza-bar-5076833427832832", "dates": ["2026-12-25", "2026-12-26"]},
+     "windows": [
+       {"date": "2026-12-25", "label": "Fri Dec 25 dinner", "from": "17:00", "to": "21:30"},
+       {"date": "2026-12-26", "label": "Sat Dec 26 lunch", "from": "11:00", "to": "13:30"},
+       {"date": "2026-12-26", "label": "Sat Dec 26 dinner", "from": "18:00", "to": "21:30"},
+       {"date": "2026-12-28", "label": "Mon Dec 28 dinner", "from": "17:00", "to": "21:30"},
+       {"date": "2026-12-29", "label": "Tue Dec 29 lunch", "from": "11:00", "to": "14:00"}
+     ]}
   ]
 }
