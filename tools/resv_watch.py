@@ -200,7 +200,7 @@ def main():
                 push("TEST: Tokyo table watcher is on", f"Watching {len(W['tablecheck'])} TableCheck and {len(W['pocket'])} Pocket Concierge restaurants for Dec 25, 26 and 28, plus The Pizza Bar on 38th for Dec 25, 26, 28 and 29. If you see this, alerts work.",
                      "https://github.com/" + os.environ.get("REPO", "") + "/actions", prio="3")
             return
-        stop = min(END, datetime.now(JST) + timedelta(minutes=325))
+        stop = min(END, datetime.now(JST) + timedelta(minutes=320))
         while datetime.now(JST) < stop:
             if datetime.now(JST) < MAIN_END:
                 try: one_pass(ctx, pc)
@@ -208,6 +208,7 @@ def main():
             for _ in range(4):                                # SevenRooms tables go fast: look about every 2.5 minutes
                 try: sevenrooms_pass(b)
                 except Exception as e: print("SevenRooms pass failed:", e)
+                if datetime.now(JST) >= stop: break           # finish well inside the job's 340-minute limit
                 time.sleep(150)
         b.close()
     print("Done for this run.")

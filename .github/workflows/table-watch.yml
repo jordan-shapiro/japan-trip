@@ -23,3 +23,24 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           REPO: ${{ github.repository }}
         run: python3 tools/resv_watch.py
+
+  # Start the next run as this one ends, so nothing waits on GitHub's (often late) schedule.
+  # The schedule above stays as a backup. To stop the watcher: disable this workflow, or cancel the run.
+  next:
+    needs: check
+    if: ${{ !cancelled() && inputs.test != true && inputs.dry != true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {actions: write}
+    steps:
+      - name: Start the next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          CHECK_RESULT: ${{ needs.check.result }}
+        run: |
+          if [ "$(date +%s)" -ge "$(date -d '2026-12-29T13:30:00+09:00' +%s)" ]; then echo "Trip window over; not starting another run."; exit 0; fi
+          if [ "$CHECK_RESULT" != success ]; then echo "Watch job ended as '$CHECK_RESULT'; waiting 5 minutes so a broken run can't loop fast."; sleep 300; fi
+          waiting=$(gh api "repos/$REPO/actions/workflows/table-watch.yml/runs?per_page=20" --jq '[.workflow_runs[] | select(.head_branch=="main" and (.status=="queued" or .status=="pending" or .status=="waiting" or .status=="requested"))] | length')
+          if [ "$waiting" -gt 0 ]; then echo "A run is already waiting; it takes over."; exit 0; fi
+          gh workflow run table-watch.yml --repo "$REPO" --ref main && echo "Next run started."
