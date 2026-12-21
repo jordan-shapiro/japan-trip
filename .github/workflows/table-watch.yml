@@ -6,7 +6,7 @@ on:
     inputs:
       test: {description: "One check now + a test alert", type: boolean, default: false}
       dry: {description: "Dry run (no alerts)", type: boolean, default: false}
-concurrency: {group: table-watch, cancel-in-progress: false}
+concurrency: {group: table-watch-rehearsal, cancel-in-progress: false}
 permissions: {issues: write, contents: read}
 jobs:
   check:
@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 340
     steps:
       - uses: actions/checkout@v4
-      - run: pip install -q playwright && python -m playwright install --with-deps chromium >/dev/null 2>&1
+      - run: echo skip
       - name: Watch
         env:
           TEST: "${{ inputs.test }}"
@@ -22,7 +22,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           REPO: ${{ github.repository }}
-        run: python3 tools/resv_watch.py
+        run: echo rehearsal
 
   # Start the next run as this one ends, so nothing waits on GitHub's (often late) schedule.
   # The schedule above stays as a backup. To stop the watcher: disable this workflow, or cancel the run.
