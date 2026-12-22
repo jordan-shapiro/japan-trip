@@ -101,17 +101,30 @@ jobs:
               return urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "replace")
 
           def rss_items(xml):
-              return [(re.sub(r"<!\[CDATA\[|\]\]>", "", t).strip(), re.sub(r"<!\[CDATA\[|\]\]>", "", l).strip())
-                      for t, l in re.findall(r"<item>.*?<title>(.*?)</title>.*?<link>(.*?)</link>", xml, re.S)]
+              # (title, link) for stories published in the last 36 hours only; old storms don't count
+              from email.utils import parsedate_to_datetime
+              out = []
+              for it in re.findall(r"<item>(.*?)</item>", xml, re.S):
+                  g = lambda tag: (re.search(r"<%s>(.*?)</%s>" % (tag, tag), it, re.S) or [None, ""])[1]
+                  t, l, d = [re.sub(r"<!\[CDATA\[|\]\]>", "", g(x)).strip() for x in ("title", "link", "pubDate")]
+                  try:
+                      if datetime.now(timezone.utc) - parsedate_to_datetime(d) > timedelta(hours=36):
+                          continue
+                  except Exception:
+                      continue
+                  out.append((t, l))
+              return out
+
+          STORM = re.compile(r"(Christmas|holiday|Dec(?:ember|\.)?\s*2[2-5]|Wednesday|Thursday)", re.I)
 
           def check_news(p):
               # Google News, last 2 days: airline waiver stories name the airline, the region and the dates
               xml = fetch("https://news.google.com/rss/search?q=" + urllib.request.quote('United "waiver" (Newark OR Northeast OR "East Coast") when:2d') + "&hl=en-US&gl=US&ceid=US:en")
               items = rss_items(xml)
               if not items:
-                  return "no stories", None
+                  return "no recent stories", None
               for t, h in items:
-                  if re.search(r"waiver", t, re.I) and re.search(r"United|airlines", t, re.I) and PLACE.search(t):
+                  if re.search(r"waiver", t, re.I) and re.search(r"United|airlines", t, re.I) and PLACE.search(t) and STORM.search(t):
                       return "WAIVER", (t, h)
               return "no matching story (%d checked)" % len(items), None
 
@@ -119,9 +132,9 @@ jobs:
               xml = fetch("https://www.bing.com/news/search?format=rss&q=" + urllib.request.quote('United Airlines travel waiver Newark'))
               items = rss_items(xml)
               if not items:
-                  return "no stories", None
+                  return "no recent stories", None
               for t, h in items:
-                  if re.search(r"waiver", t, re.I) and re.search(r"United|airlines", t, re.I) and PLACE.search(t) and "2025" not in t:
+                  if re.search(r"waiver", t, re.I) and re.search(r"United|airlines", t, re.I) and PLACE.search(t) and STORM.search(t):
                       return "WAIVER", (t, h)
               return "no matching story (%d checked)" % len(items), None
 
