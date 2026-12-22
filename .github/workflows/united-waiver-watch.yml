@@ -115,6 +115,16 @@ jobs:
                       return "WAIVER", (t, h)
               return "no matching story (%d checked)" % len(items), None
 
+          def check_bing(p):
+              xml = fetch("https://www.bing.com/news/search?format=rss&q=" + urllib.request.quote('United Airlines travel waiver Newark'))
+              items = rss_items(xml)
+              if not items:
+                  return "no stories", None
+              for t, h in items:
+                  if re.search(r"waiver", t, re.I) and re.search(r"United|airlines", t, re.I) and PLACE.search(t) and "2025" not in t:
+                      return "WAIVER", (t, h)
+              return "no matching story (%d checked)" % len(items), None
+
           def check_ftrss(p):
               xml = fetch("https://www.flyertalk.com/forum/external.php?type=RSS2&forumids=681")
               items = rss_items(xml)
@@ -169,7 +179,7 @@ jobs:
                                 what[1], "FlyerTalk: " + what[0] + ". Check the United app: My Trips, Change flight, price Dec 23.")
                   except Exception as e:
                       print(stamp, "FlyerTalk couldn't load, ignoring:", e.__class__.__name__)
-                  for name, fn in (("FlyerTalk feed", check_ftrss), ("News", check_news)):
+                  for name, fn in (("News", check_news), ("Bing news", check_bing)):
                       try:
                           st, what = fn(p); print(stamp, name + ":", st)
                           if st == "WAIVER":
