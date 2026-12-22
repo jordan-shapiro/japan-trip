@@ -96,6 +96,35 @@ jobs:
                       return "WAIVER", chunk.strip()[:600]
               return "no matching waiver", None
 
+          def fetch(url):
+              req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/rss+xml, application/xml, text/xml, */*"})
+              return urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "replace")
+
+          def rss_items(xml):
+              return [(re.sub(r"<!\[CDATA\[|\]\]>", "", t).strip(), re.sub(r"<!\[CDATA\[|\]\]>", "", l).strip())
+                      for t, l in re.findall(r"<item>.*?<title>(.*?)</title>.*?<link>(.*?)</link>", xml, re.S)]
+
+          def check_news(p):
+              # Google News, last 2 days: airline waiver stories name the airline, the region and the dates
+              xml = fetch("https://news.google.com/rss/search?q=" + urllib.request.quote('United "waiver" (Newark OR Northeast OR "East Coast") when:2d') + "&hl=en-US&gl=US&ceid=US:en")
+              items = rss_items(xml)
+              if not items:
+                  return "no stories", None
+              for t, h in items:
+                  if re.search(r"waiver", t, re.I) and re.search(r"United|airlines", t, re.I) and PLACE.search(t):
+                      return "WAIVER", (t, h)
+              return "no matching story (%d checked)" % len(items), None
+
+          def check_ftrss(p):
+              xml = fetch("https://www.flyertalk.com/forum/external.php?type=RSS2&forumids=681")
+              items = rss_items(xml)
+              if not items:
+                  return "blocked or empty", None
+              for t, h in items:
+                  if re.search(r"waiver", t, re.I) and PLACE.search(t) and re.search(r"Dec", t, re.I) and "2025" not in t:
+                      return "WAIVER", (t, h)
+              return "no matching waiver (%d threads)" % len(items), None
+
           def check_ft(p):
               txt, links = page_text(p, FT)
               if len(links) < 20:
@@ -110,11 +139,11 @@ jobs:
           with sync_playwright() as p:
               if os.environ.get("TEST") == "true":
                   out = []
-                  for name, fn in (("United page", check_united), ("FlyerTalk", check_ft)):
+                  for name, fn in (("United page", check_united), ("FlyerTalk", check_ft), ("FlyerTalk feed", check_ftrss), ("News", check_news)):
                       try:
                           st, what = fn(p); out.append(f"{name}: {st}" + (f" ({what})" if what else ""))
                       except Exception as e:
-                          out.append(f"{name}: couldn't load ({e.__class__.__name__})")
+                          out.append(f"{name}: couldn't load ({e.__class__.__name__}: {str(e)[:80]})")
                   print("\n".join(out))
                   gh("POST", "/issues", {"title": "TEST: United waiver watcher is working", "body": "Test alert.\n\n" + "\n".join(out)})
                   push("TEST: United waiver watcher", "If you see this, phone alerts work. " + " | ".join(out), UNITED, test=True)
@@ -140,6 +169,16 @@ jobs:
                                 what[1], "FlyerTalk: " + what[0] + ". Check the United app: My Trips, Change flight, price Dec 23.")
                   except Exception as e:
                       print(stamp, "FlyerTalk couldn't load, ignoring:", e.__class__.__name__)
+                  for name, fn in (("FlyerTalk feed", check_ftrss), ("News", check_news)):
+                      try:
+                          st, what = fn(p); print(stamp, name + ":", st)
+                          if st == "WAIVER":
+                              alert("United waiver is up for Newark, Dec 23-24",
+                                    "@jordan-shapiro Looks like a United weather waiver covering Newark is out: **" + what[0] + "**\n" + what[1] +
+                                    "\n\nConfirm on " + UNITED + " and in the United app: My Trips, your Tokyo trip, Change flight, and price the Dec 23 flight. If it shows no fare difference, switch, and book the Tokyo night of Dec 24.",
+                                    what[1], what[0][:120] + ". Check the United app: My Trips, Change flight, price Dec 23.")
+                      except Exception as e:
+                          print(stamp, name, "couldn't load, ignoring:", e.__class__.__name__)
                   time.sleep(900)
           print("Done for this run.")
           PY
