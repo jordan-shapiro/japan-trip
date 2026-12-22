@@ -1,0 +1,146 @@
+name: United Newark waiver watcher (Dec 23-24)
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+    inputs:
+      test: {description: "Send a test alert", type: boolean, default: false}
+permissions: {issues: write, contents: read}
+concurrency: {group: united-waiver-watch, cancel-in-progress: false}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 190
+    steps:
+      - name: Stop after departure
+        id: gate
+        run: |
+          # Departure Dec 24 9:45 AM ET = 14:45 UTC
+          if [ "$(date -u +%s)" -ge "$(date -u -d '2026-12-24 14:45' +%s)" ]; then echo "go=0" >> "$GITHUB_OUTPUT"; else echo "go=1" >> "$GITHUB_OUTPUT"; fi
+      - name: Browser cache
+        if: steps.gate.outputs.go == '1'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-chromium-v1
+      - name: Install browser
+        if: steps.gate.outputs.go == '1'
+        run: pip install -q playwright && python -m playwright install --with-deps chromium > /dev/null
+      - name: Watch for a waiver
+        if: steps.gate.outputs.go == '1'
+        env:
+          TEST: "${{ inputs.test }}"
+          GH_TOKEN: ${{ github.token }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          REPO: ${{ github.repository }}
+        run: |
+          cat > check.py <<'PY'
+          # Every 15 minutes for ~3 hours (a new run starts every 3 hours), look for a United travel waiver
+          # that covers Newark (EWR) on Dec 23 or 24. Two sources: United's waiver page and the FlyerTalk
+          # United forum, where waivers are posted within minutes. Failed loads are ignored.
+          import json, os, re, time, urllib.request
+          from datetime import datetime, timezone, timedelta
+          from playwright.sync_api import sync_playwright
+          UNITED = "https://www.united.com/travelwaivers"
+          FT = "https://www.flyertalk.com/forum/united-airlines-mileageplus-681/"
+          END = datetime(2026, 12, 24, 14, 45, tzinfo=timezone.utc)
+          UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+          API = "https://api.github.com/repos/" + os.environ["REPO"]
+          HDR = {"Authorization": "Bearer " + os.environ["GH_TOKEN"], "Accept": "application/vnd.github+json"}
+          DATES = re.compile(r"(Dec(?:ember|\.)?\s*2[234]\b|\b12/2[234]\b|2[234](?:-|\s*(?:and|to|–|-)\s*2[3-6])?\s*Dec(?:ember)?)", re.I)
+          PLACE = re.compile(r"(Newark|\bEWR\b|Northeast|North East|East Coast|New York|Mid-Atlantic|New Jersey)", re.I)
+
+          def gh(method, path, data=None):
+              req = urllib.request.Request(API + path, method=method, headers=HDR,
+                                           data=json.dumps(data).encode() if data else None)
+              return json.loads(urllib.request.urlopen(req, timeout=30).read() or b"null")
+
+          def push(title, body, url, test=False):
+              topic = os.environ.get("NTFY_TOPIC", "").strip()
+              if not topic:
+                  print("No NTFY_TOPIC secret set; phone push skipped."); return
+              hdr = {"Title": title.encode("utf-8"), "Priority": "3" if test else "5", "Tags": "airplane", "Click": url}
+              try:
+                  urllib.request.urlopen(urllib.request.Request("https://ntfy.sh/" + topic, data=body.encode("utf-8"), headers=hdr, method="POST"), timeout=20)
+                  print("Phone push sent.")
+              except Exception as e:
+                  print("Phone push failed:", e)
+
+          def alert(title, body, url, short):
+              since = datetime.now(timezone.utc) - timedelta(hours=24)
+              for i in gh("GET", "/issues?state=all&per_page=50"):
+                  made = datetime.fromisoformat(i["created_at"].replace("Z", "+00:00"))
+                  if i["title"] == title and made > since:
+                      print("Already alerted (#%d); not sending again." % i["number"]); return
+              n = gh("POST", "/issues", {"title": title, "body": body})["number"]
+              print("ALERT sent as issue #%d" % n)
+              push(title, short, url)
+
+          def page_text(p, url):
+              b = p.chromium.launch()
+              try:
+                  pg = b.new_page(locale="en-US", user_agent=UA)
+                  pg.goto(url, wait_until="domcontentloaded", timeout=45000)
+                  pg.wait_for_timeout(6000)
+                  return pg.inner_text("body"), [a for a in pg.eval_on_selector_all("a", "els => els.map(e => [e.innerText.trim(), e.href])") if a[0]]
+              finally:
+                  b.close()
+
+          def check_united(p):
+              txt, _ = page_text(p, UNITED)
+              if len(txt) < 300 or re.search(r"access denied|request unsuccessful|pardon our interruption", txt, re.I):
+                  return "blocked or empty", None
+              # look at each chunk of the page for a waiver naming our area and our dates
+              for chunk in re.split(r"\n\s*\n", txt):
+                  if PLACE.search(chunk) and DATES.search(chunk) and re.search(r"waiver|change|rebook", chunk, re.I):
+                      return "WAIVER", chunk.strip()[:600]
+              return "no matching waiver", None
+
+          def check_ft(p):
+              txt, links = page_text(p, FT)
+              if len(links) < 20:
+                  return "blocked or empty", None
+              for t, h in links:
+                  if re.search(r"waiver", t, re.I) and "2026" in t and re.search(r"Dec", t, re.I) and PLACE.search(t) and DATES.search(t + " "):
+                      return "WAIVER", (t, h)
+                  if re.search(r"travel waiver", t, re.I) and re.search(r"(Northeast|East Coast|Newark|EWR)", t, re.I) and re.search(r"Dec\w*\s*2026|December 2026", t, re.I):
+                      return "WAIVER", (t, h)
+              return "no matching waiver", None
+
+          with sync_playwright() as p:
+              if os.environ.get("TEST") == "true":
+                  out = []
+                  for name, fn in (("United page", check_united), ("FlyerTalk", check_ft)):
+                      try:
+                          st, what = fn(p); out.append(f"{name}: {st}" + (f" ({what})" if what else ""))
+                      except Exception as e:
+                          out.append(f"{name}: couldn't load ({e.__class__.__name__})")
+                  print("\n".join(out))
+                  gh("POST", "/issues", {"title": "TEST: United waiver watcher is working", "body": "Test alert.\n\n" + "\n".join(out)})
+                  push("TEST: United waiver watcher", "If you see this, phone alerts work. " + " | ".join(out), UNITED, test=True)
+                  raise SystemExit(0)
+              stop = min(END, datetime.now(timezone.utc) + timedelta(minutes=175))
+              while datetime.now(timezone.utc) < stop:
+                  stamp = datetime.now(timezone.utc).strftime("%H:%M")
+                  try:
+                      st, what = check_united(p); print(stamp, "United:", st)
+                      if st == "WAIVER":
+                          alert("United waiver is up for Newark, Dec 23-24",
+                                "@jordan-shapiro United's waiver page now lists a waiver that looks like it covers Newark on Dec 23-24:\n\n> " + what.replace("\n", "\n> ") +
+                                "\n\nCheck it here: " + UNITED + "\nThen in the United app: My Trips, your Tokyo trip, Change flight, and price the Dec 23 flight. If it shows no fare difference, switch, and book the Tokyo night of Dec 24.",
+                                UNITED, "United's waiver page now lists Newark for Dec 23-24. Open the United app: My Trips, Change flight, price Dec 23.")
+                  except Exception as e:
+                      print(stamp, "United couldn't load, ignoring:", e.__class__.__name__)
+                  try:
+                      st, what = check_ft(p); print(stamp, "FlyerTalk:", st)
+                      if st == "WAIVER":
+                          alert("United waiver is up for Newark, Dec 23-24",
+                                "@jordan-shapiro A United travel waiver thread just went up on FlyerTalk: **" + what[0] + "**\n" + what[1] +
+                                "\n\nConfirm on " + UNITED + " and in the United app: My Trips, your Tokyo trip, Change flight, and price the Dec 23 flight. If it shows no fare difference, switch, and book the Tokyo night of Dec 24.",
+                                what[1], "FlyerTalk: " + what[0] + ". Check the United app: My Trips, Change flight, price Dec 23.")
+                  except Exception as e:
+                      print(stamp, "FlyerTalk couldn't load, ignoring:", e.__class__.__name__)
+                  time.sleep(900)
+          print("Done for this run.")
+          PY
+          python check.py
