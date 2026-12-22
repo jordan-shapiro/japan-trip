@@ -173,6 +173,7 @@ jobs:
                   raise SystemExit(0)
               stop = min(END, datetime.now(timezone.utc) + timedelta(minutes=175))
               while datetime.now(timezone.utc) < stop:
+                  t0 = time.time()
                   stamp = datetime.now(timezone.utc).strftime("%H:%M")
                   try:
                       st, what = check_united(p); print(stamp, "United:", st)
@@ -202,7 +203,7 @@ jobs:
                                     what[1], what[0][:120] + ". Check the United app: My Trips, Change flight, price Dec 23.")
                       except Exception as e:
                           print(stamp, name, "couldn't load, ignoring:", e.__class__.__name__)
-                  time.sleep(900)
+                  time.sleep(max(5, 180 - (time.time() - t0)))  # a new check every 3 minutes
           print("Done for this run.")
           PY
           python check.py
