@@ -1,7 +1,7 @@
 name: United Newark waiver watcher (Dec 23-24)
 on:
   schedule:
-    - cron: "17 */3 * * *"
+    - cron: "7,37 * * * *"
   workflow_dispatch:
     inputs:
       test: {description: "Send a test alert", type: boolean, default: false}
