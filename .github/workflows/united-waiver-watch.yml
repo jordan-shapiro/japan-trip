@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       test: {description: "Send a test alert", type: boolean, default: false}
-permissions: {issues: write, contents: read}
+permissions: {issues: write, contents: read, actions: write}
 concurrency: {group: united-waiver-watch, cancel-in-progress: false}
 jobs:
   check:
@@ -206,3 +206,10 @@ jobs:
           print("Done for this run.")
           PY
           python check.py
+      - name: Start the next run (GitHub's timer skips runs)
+        if: always() && steps.gate.outputs.go == '1'
+        env: {GH_TOKEN: "${{ github.token }}"}
+        run: |
+          curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/united-waiver-watch.yml/dispatches" \
+            -d '{"ref":"main","inputs":{"test":"false"}}' && echo "next run requested"
