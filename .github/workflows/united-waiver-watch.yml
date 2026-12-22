@@ -149,7 +149,7 @@ jobs:
           with sync_playwright() as p:
               if os.environ.get("TEST") == "true":
                   out = []
-                  for name, fn in (("United page", check_united), ("FlyerTalk", check_ft), ("FlyerTalk feed", check_ftrss), ("News", check_news)):
+                  for name, fn in (("United page", check_united), ("FlyerTalk", check_ft), ("FlyerTalk feed", check_ftrss), ("News", check_news), ("Bing news", check_bing)):
                       try:
                           st, what = fn(p); out.append(f"{name}: {st}" + (f" ({what})" if what else ""))
                       except Exception as e:
