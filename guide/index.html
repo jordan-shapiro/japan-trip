@@ -942,10 +942,11 @@ details.routebox[open] > summary .rs-l::before { content: "▾ "; }
           var tm = li.querySelector(':scope > .time');
           if (tm) {
             tm.classList.toggle('tl-words', !!clock && !/^\d{1,2}:\d\d\s?[AP]M$/i.test(clock) && clock.length > 8);
-            var d = tm.querySelector('.tl-dur'), txt = nx && mins >= 5 && !li.hasAttribute('data-loose') ? durTxt(mins) : '';
-            if (!d && txt) { d = document.createElement('span'); d.className = 'tl-dur'; tm.appendChild(d); }
-            if (d && d.textContent !== txt) d.textContent = txt;
           }
+          /* minutes of travel into this stop: from its leave time, whether or not a leg line is drawn */
+          var lvA = li.getAttribute('data-leave'), tod0 = ((s.t % 1440) + 1440) % 1440, inn = lvA != null && lvA !== '' ? (tod0 - +lvA + 1440) % 1440 : 0;
+          if (li.hasAttribute('data-loose') && li.getAttribute('data-mins')) inn = +li.getAttribute('data-mins');
+          s.inn = inn > 0 && inn <= 240 ? inn : 0; s.tv = travel;
           var leg = li.querySelector(':scope > .leg');
           if (leg) {
             var lv = li.getAttribute('data-leave'), b = leg.querySelector('.leg-m b'), leave = lv != null && lv !== '' ? +lv : parseClock(b && b.textContent);
@@ -966,6 +967,15 @@ details.routebox[open] > summary .rs-l::before { content: "▾ "; }
           if (st.getPropertyValue('--tl-h') !== h) st.setProperty('--tl-h', h);
           var bar = Math.max(8, parseInt(h, 10)) + 'px'; if (st.getPropertyValue('--tl-bar') !== bar) st.setProperty('--tl-bar', bar);
           if (st.getPropertyValue('--tl-leg') !== lg) st.setProperty('--tl-leg', lg);
+          /* the duration label is time at the stop: the gap to the next stop less the trip there (a ride's own label stays the ride) */
+          var tmd = li.querySelector(':scope > .time');
+          if (tmd) {
+            var nxs = S[i + 1], stay = nxs ? (s.tv ? s.mins : s.mins - (nxs.tv ? 0 : (nxs.inn || 0))) : 0;
+            if (stay >= 20) stay = Math.round(stay / 5) * 5;
+            var dd = tmd.querySelector('.tl-dur'), txt = nxs && stay >= 5 && !li.hasAttribute('data-loose') ? durTxt(stay) : '';
+            if (!dd && txt) { dd = document.createElement('span'); dd.className = 'tl-dur'; tmd.appendChild(dd); }
+            if (dd && dd.textContent !== txt) dd.textContent = txt;
+          }
           var nm = li.querySelector(':scope > .tl-nowm');
           if (s.frac >= 0) { if (!nm) { nm = document.createElement('span'); nm.className = 'tl-nowm'; nm.setAttribute('aria-hidden', 'true'); li.appendChild(nm); } var f = s.frac.toFixed(3); if (st.getPropertyValue('--tl-f') !== f) st.setProperty('--tl-f', f); }
           else if (nm) li.removeChild(nm);
